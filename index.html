@@ -25,7 +25,7 @@
        رقم الواتساب: غيّر الرقم اللي تحت هنا فقط (مكان واحد).
        بصيغة دولية، أرقام فقط، بدون + ولا مسافات. مثال الكويت: '96512345678'
        ============================================================ */
-    window.WHATSAPP_NUMBER = '+965 510 66642';
+    window.WHATSAPP_NUMBER = '965XXXXXXXX';
   /* روابط التواصل الاجتماعي: ضع الرابط الكامل بين العلامتين (مثال: https://instagram.com/yourname). اتركه فاضي لإخفاء الأيقونة */
   window.SOCIAL_INSTAGRAM = '';
   window.SOCIAL_FACEBOOK = '';
@@ -1816,6 +1816,13 @@
 
 .cr-stop small{display:block;font-size:9.5px;line-height:1.25;opacity:.75;margin-top:2px;color:#0b3023}
 .cr-road{height:96px}
+
+.ed-tile.ed-has-img{background-size:cover;background-position:center;border:0}
+.ed-tile.ed-has-img::before{display:block}
+.ci-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.08)}
+.ci-row b{min-width:80px}.ci-row img{width:64px;height:44px;object-fit:cover;border-radius:8px;border:1px solid rgba(255,255,255,.2)}
+.ci-row .ci-none{width:64px;height:44px;border-radius:8px;border:1px dashed rgba(255,255,255,.3);display:inline-block}
+.ci-msg{font-size:.8rem;opacity:.8}
 </style>
 </head>
 <body>
@@ -2194,6 +2201,11 @@
             <button type="submit" class="btn btn-gold">حفظ إعدادات المتجر</button>
           </div>
         </form>
+        <div id="catImgAdmin" style="margin-top:22px;border-top:1px solid rgba(255,255,255,.12);padding-top:16px">
+          <strong style="color:var(--gold-light)">صور الأقسام في الصفحة الرئيسية</strong>
+          <p style="font-size:.85rem;opacity:.8;margin:6px 0 12px">اختر صورة لكل قسم (تتصغّر وتتحفظ تلقائيا). "إزالة" ترجّع الصورة الأصلية.</p>
+          <div id="catImgRows"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -2597,7 +2609,61 @@
       }
 
       // Render Storefront
+      /* ---- category tile images (stored in settings.categoryImages via persistStore, no SQL) ---- */
+      const CAT_LIST = ['سلاسل', 'خواتم', 'أساور', 'ساعات', 'نظارات', 'الكل'];
+      function applyCategoryImages() {
+        const imgs = (state.settings && state.settings.categoryImages) || {};
+        document.querySelectorAll('.ed-tile[data-go-cat]').forEach((t) => {
+          const u = imgs[t.dataset.goCat];
+          if (u && /^(data:image\/|https:\/\/)/.test(u)) { t.style.backgroundImage = 'url("' + u.replace(/"/g, '%22') + '")'; t.classList.add('ed-has-img'); }
+          else { t.style.backgroundImage = ''; t.classList.remove('ed-has-img'); }
+        });
+        const rows = document.getElementById('catImgRows');
+        if (rows) {
+          rows.innerHTML = CAT_LIST.map((c) => {
+            const u = imgs[c];
+            return `<div class="ci-row"><b>${escapeHtml(c === 'الكل' ? 'كل القطع' : c)}</b>${u ? `<img src="${escapeAttr(u)}" alt="">` : '<span class="ci-none"></span>'}<label class="btn btn-outline btn-sm">اختيار صورة<input type="file" accept="image/*" hidden data-cat-img="${escapeAttr(c)}"></label>${u ? `<button type="button" class="btn btn-ghost btn-sm" data-cat-img-del="${escapeAttr(c)}">إزالة</button>` : ''}<span class="ci-msg"></span></div>`;
+          }).join('');
+        }
+      }
+      function shrinkImage(file, max) {
+        return new Promise((resolve) => {
+          const fr = new FileReader();
+          fr.onload = () => {
+            const im = new Image();
+            im.onload = () => {
+              const k = Math.min(1, max / Math.max(im.width, im.height)), c = document.createElement('canvas');
+              c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+              c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+              resolve(c.toDataURL('image/jpeg', 0.72));
+            };
+            im.onerror = () => resolve(''); im.src = fr.result;
+          };
+          fr.onerror = () => resolve(''); fr.readAsDataURL(file);
+        });
+      }
+      async function saveCategoryImage(cat, dataUrl) {
+        if (!isAdminLoggedIn()) return;
+        const old = state.settings;
+        const imgs = { ...((old && old.categoryImages) || {}) };
+        if (dataUrl) imgs[cat] = dataUrl; else delete imgs[cat];
+        state.settings = { ...old, categoryImages: imgs };
+        if (!(await persistStore('settings', state.settings))) { state.settings = old; applyCategoryImages(); return; }
+        applyCategoryImages();
+        showToast(dataUrl ? 'تم حفظ صورة القسم' : 'رجعت الصورة الأصلية', 'success');
+      }
+      document.addEventListener('change', async (e) => {
+        const inp = e.target.closest && e.target.closest('[data-cat-img]'); if (!inp || !inp.files || !inp.files[0]) return;
+        const d = await shrinkImage(inp.files[0], 760);
+        if (!d) { showToast('تعذر قراءة الصورة', 'error'); return; }
+        saveCategoryImage(inp.dataset.catImg, d);
+      });
+      document.addEventListener('click', (e) => {
+        const b = e.target.closest && e.target.closest('[data-cat-img-del]'); if (b) saveCategoryImage(b.dataset.catImgDel, '');
+      });
+
       function renderSettings() {
+        applyCategoryImages();
         const brandName = (!state.settings.storeName || /الكويت|كويت|روجيل/.test(state.settings.storeName)) ? 'Rogel Luxury' : state.settings.storeName;
         document.title = brandName;
         document.getElementById('storeTitleDisplay').textContent = brandName;
@@ -3295,6 +3361,7 @@
 
         const oldSettings = state.settings;
         state.settings = {
+          ...oldSettings,
           storeName: document.getElementById('setStoreName').value.trim() || DEFAULT_SETTINGS.storeName,
           shippingFee: parseFloat(document.getElementById('setShippingFee').value) || 0,
           heroHeading: document.getElementById('setHeroHeading').value.trim() || DEFAULT_SETTINGS.heroHeading,
