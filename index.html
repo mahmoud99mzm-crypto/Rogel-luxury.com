@@ -1792,7 +1792,28 @@
     .trk-box h4{margin:0;color:#0b3023}.trk-box form{display:grid;gap:8px}.trk-out{margin:0;min-height:1.2em;color:#0b3023}
     .trk-x{position:absolute;top:6px;inset-inline-end:10px;background:none;border:0;font-size:1.6rem;cursor:pointer}
     .trk-open{white-space:nowrap}
-  </style>
+  
+.cr{margin-top:18px;padding:4px 0 6px}
+.cr-road{position:relative;height:84px;margin:0 6px}
+.cr-line{position:absolute;left:0;right:0;top:46px;height:6px;border-radius:3px;background:repeating-linear-gradient(90deg,rgba(11,48,35,.3) 0 14px,transparent 14px 26px);background-size:26px 6px;animation:crDash 1s linear infinite}
+.cr-ar .cr-line{animation-direction:reverse}
+.cr-line.done{animation:none;background:rgba(201,162,75,.6)}
+.cr-fill{position:absolute;top:47px;height:4px;border-radius:2px;background:#c9a24b;transition:width .9s ease}
+.cr-stop{position:absolute;top:40px;width:70px;margin-left:-35px;text-align:center}
+.cr-stop b{display:block;width:16px;height:16px;border-radius:50%;margin:0 auto;border:2px solid rgba(11,48,35,.35);background:#fffdf7;position:relative;top:1px}
+.cr-stop.on b{background:#c9a24b;border-color:#c9a24b;box-shadow:0 0 0 4px rgba(201,162,75,.2)}
+.cr-stop em{display:block;font-style:normal;font-size:11px;line-height:1.3;margin-top:8px;opacity:.7}
+.cr-stop.on em{opacity:1;color:#8a6a1c;font-weight:700}
+.cr-car{position:absolute;top:8px;width:46px;margin-left:-23px;transition:left 2.2s cubic-bezier(.45,.05,.25,1);animation:crBounce .5s ease-in-out infinite}
+.cr-car.ar svg{transform:scaleX(-1)}
+.cr-car.arrived{animation:none}
+.cr-w circle:nth-child(1),.cr-w circle:nth-child(2){transform-box:fill-box;transform-origin:center}
+.cr-dates{display:flex;gap:6px 16px;flex-wrap:wrap;justify-content:center;font-size:12px;opacity:.85;margin-top:6px}
+.cr-cancel{margin-top:12px;padding:10px;border-radius:10px;background:rgba(200,60,60,.15);text-align:center;font-size:13px}
+@keyframes crDash{to{background-position:26px 0}}
+@keyframes crBounce{50%{transform:translateY(-2px)}}
+@media (prefers-reduced-motion:reduce){.cr-car,.cr-line{animation:none}.cr-car{transition:none}}
+</style>
 </head>
 <body>
   <header class="site-header">
@@ -4167,9 +4188,29 @@
       var d = Array.isArray(res.data) ? res.data[0] : res.data;
       if (!d || !d.status) { out.textContent = T('لم نجد طلباً بهذه البيانات.', 'No order found with these details.'); return; }
       var s = ST[String(d.status).toLowerCase()];
-      out.innerHTML = T('حالة الطلب رقم ', 'Order ') + esc(no) + ': <b>' + esc(s ? s[L() === 'en' ? 1 : 0] : d.status) + '</b>';
+      out.innerHTML = T('حالة الطلب رقم ', 'Order ') + esc(no) + ': <b>' + esc(s ? s[L() === 'en' ? 1 : 0] : d.status) + '</b>' + carHtml(String(d.status).toLowerCase(), d);
+      var car = out.querySelector('.cr-car');
+      if (car) { void car.offsetWidth; setTimeout(function () { car.style.left = car.getAttribute('data-to'); }, 60); }
     });
   });
+  /* animated delivery road: new -> confirmed -> on the way -> delivered. Display only. */
+  var CR_STEPS = [['تم الاستلام', 'Received'], ['تم التأكيد', 'Confirmed'], ['في الطريق', 'On the way'], ['تم التسليم', 'Delivered']];
+  var CR_IDX = { new: 0, pending: 0, confirmed: 1, processing: 1, shipped: 2, out_for_delivery: 2, delivered: 3 };
+  function crDate(v) { if (!v) return ''; var t = new Date(v); if (isNaN(t)) return ''; try { return t.toLocaleDateString(L() === 'en' ? 'en-GB' : 'ar-EG', { day: 'numeric', month: 'long', year: 'numeric' }); } catch (x) { return ''; } }
+  function carHtml(st, d) {
+    if (st === 'cancelled' || st === 'canceled') return '<div class="cr-cancel">' + T('تم إلغاء هذا الطلب.', 'This order was cancelled.') + '</div>';
+    var i = CR_IDX[st]; if (i == null) return '';
+    var ar = L() !== 'en', pos = [8, 36, 64, 92];
+    function px(k) { return (ar ? 100 - pos[k] : pos[k]) + '%'; }
+    var h = '<div class="cr' + (ar ? ' cr-ar' : '') + '" dir="ltr"><div class="cr-road"><i class="cr-line' + (i === 3 ? ' done' : '') + '"></i>';
+    h += '<i class="cr-fill" style="' + (ar ? 'right:' + pos[0] + '%' : 'left:' + pos[0] + '%') + ';width:' + (pos[i] - pos[0]) + '%"></i>';
+    for (var k = 0; k < 4; k++) h += '<span class="cr-stop' + (k <= i ? ' on' : '') + '" style="left:' + px(k) + '"><b></b><em dir="' + (ar ? 'rtl' : 'ltr') + '">' + esc(CR_STEPS[k][ar ? 0 : 1]) + '</em></span>';
+    h += '<span class="cr-car' + (i === 3 ? ' arrived' : '') + (ar ? ' ar' : '') + '" style="left:' + px(0) + '" data-to="' + px(i) + '"><svg viewBox="0 0 64 32" width="46" height="23" aria-hidden="true"><path d="M4 22v-6l6-1 7-8h22l9 8 10 1v6z" fill="#c9a24b"/><path d="M19 9h10v6H14zM32 9h6l7 6H32z" fill="#fff" opacity=".85"/><g class="cr-w"><circle cx="18" cy="23" r="5" fill="#1a1a1a"/><circle cx="48" cy="23" r="5" fill="#1a1a1a"/><circle cx="18" cy="23" r="1.8" fill="#c9a24b"/><circle cx="48" cy="23" r="1.8" fill="#c9a24b"/></g></svg></span>';
+    h += '</div>';
+    var od = crDate(d && d.created_at), dd = crDate(d && (d.delivery_date || d.eta));
+    if (od || dd) h += '<div class="cr-dates">' + (od ? '<span>' + T('تاريخ الطلب: ', 'Ordered: ') + esc(od) + '</span>' : '') + (dd ? '<span>' + T('موعد التسليم: ', 'Delivery date: ') + esc(dd) + '</span>' : '') + '</div>';
+    return h + '</div>';
+  }
   var cartBtn = document.getElementById('openCartBtn');
   if (cartBtn && cartBtn.parentNode) {
     var tb = document.createElement('button'); tb.type = 'button'; tb.className = 'btn btn-outline trk-open'; tb.textContent = T('تتبع طلبك', 'Track your order');
