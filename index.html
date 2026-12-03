@@ -25,7 +25,7 @@
        رقم الواتساب: غيّر الرقم اللي تحت هنا فقط (مكان واحد).
        بصيغة دولية، أرقام فقط، بدون + ولا مسافات. مثال الكويت: '96512345678'
        ============================================================ */
-    window.WHATSAPP_NUMBER = '+965 510 66642';
+    window.WHATSAPP_NUMBER = '965XXXXXXXX';
   </script>
   <style>
     :root {
@@ -1712,6 +1712,8 @@
 .site-header .brand-mark{border-radius:0!important;overflow:visible!important;width:80px!important;height:80px!important;}
 .site-header .brand-mark svg{overflow:visible;}
       .sx-hide{display:none!important}
+      .site-header .admin-quick-badge.visible { display:inline-flex !important; background:linear-gradient(135deg,#f3dfa6,#c9a24d) !important; color:#0b3023 !important; border:1px solid #a98235 !important; padding:10px 18px !important; font-size:.95rem !important; font-weight:800 !important; cursor:pointer; box-shadow:0 4px 16px rgba(201,162,77,.45); }
+    .site-header .user-chip #userNameText { color:#0b3023 !important; font-weight:700; }
   </style>
 </head>
 <body>
@@ -1727,8 +1729,7 @@
           </div>
         </a>
         <button type="button" id="adminQuickBadge" class="admin-quick-badge" title="فتح لوحة المشرف">
-          <span>★ وضع المشرف</span>
-          <span>• إدارة المتجر</span>
+          <span>★ لوحة المشرف</span>
         </button>
       </div>
 
@@ -3656,6 +3657,55 @@
           }, 400);
         }).observe(chip, { attributes: true, attributeFilter: ['style'] });
       }
+    })();
+  </script>
+  <script>
+    (function () {
+      var f = document.getElementById('adminPassForm');
+      if (!f) return;
+      var err = document.createElement('div');
+      err.setAttribute('role', 'alert');
+      err.style.cssText = 'display:none;margin:8px 0 0;padding:10px 12px;border-radius:10px;background:#fdecea;color:#8a1c1c;font-size:.9rem;line-height:1.6;';
+      f.appendChild(err);
+      function showErr(t) { err.textContent = t; err.style.display = 'block'; }
+      document.addEventListener('submit', function (e) {
+        if (e.target !== f) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        err.style.display = 'none';
+        var pw = document.getElementById('adminOnlyPassword');
+        var val = pw.value;
+        var btn = f.querySelector('button[type="submit"]');
+        if (btn) btn.disabled = true;
+        fetch('/api/verify-admin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: val }) })
+          .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, ok: r.ok && d && d.ok, data: d || {} }; }); })
+          .then(function (r) {
+            if (!r.ok) {
+              if (r.status === 401 || r.status === 403) showErr(r.data.error || 'كلمة السر غير صحيحة.');
+              else showErr('تعذر التحقق الآن (خطأ ' + r.status + ' من خدمة التحقق). تأكد إن ملف api/verify-admin.js مرفوع وإن ADMIN_PASSWORD مضبوط في Vercel.');
+              return;
+            }
+            document.getElementById('loginName').value = 'المشرف';
+            document.getElementById('loginEmail').value = 'admin@store.local';
+            document.getElementById('loginPassword').value = val;
+            document.getElementById('loginForm').requestSubmit();
+            pw.value = '';
+            setTimeout(function () { document.getElementById('loginPassword').value = 'customer-no-password'; }, 0);
+            setTimeout(function () {
+              var badge = document.getElementById('adminQuickBadge');
+              var modal = document.getElementById('adminModal');
+              if (badge && badge.classList.contains('visible') && modal && !modal.classList.contains('open')) badge.click();
+              else if (!(badge && badge.classList.contains('visible'))) {
+                var m = document.getElementById('authModal');
+                if (m) m.classList.add('open');
+                document.querySelectorAll('.sx-hide').forEach(function (el) { el.classList.remove('sx-hide'); });
+                showErr('كلمة السر اتقبلت لكن فتح لوحة المشرف ما اكتملش. جرّب تاني، ولو اتكرر ابعت لي الرسالة اللي ظهرت.');
+              }
+            }, 3000);
+          })
+          .catch(function () { showErr('تعذر الوصول لخدمة التحقق. تأكد من الإنترنت وحاول تاني.'); })
+          .then(function () { if (btn) btn.disabled = false; });
+      }, true);
     })();
   </script>
 </body>
