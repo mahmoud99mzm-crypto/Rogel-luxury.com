@@ -2141,7 +2141,7 @@
       <div id="adminTabOrders" style="display:none;">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:14px; flex-wrap:wrap;">
           <strong style="color:var(--gold-light);">طلبات العملاء</strong>
-          <button type="button" id="refreshOrdersBtn" class="btn btn-ghost btn-sm">تحديث</button>
+          <span style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" id="notifToggleBtn" class="btn btn-ghost btn-sm">🔔 تنبيه الطلبات</button><button type="button" id="refreshOrdersBtn" class="btn btn-ghost btn-sm">تحديث</button></span>
         </div>
         <div id="adminOrdersList"></div>
       </div>
@@ -2412,19 +2412,74 @@
         box.innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">${card('زوار اليوم', d.today_visitors)}${card('زوار آخر 7 أيام', d.week_visitors)}${card('إجمالي الزوار', d.total_visitors)}${card('إجمالي الزيارات', d.total_visits)}</div>` +
           (days.length ? `<div style="font-size:0.9rem">${days.map((x) => `<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.08)"><span>${escapeHtml(String(x.day))}</span><span>${Number(x.visitors)} زائر</span></div>`).join('')}</div>` : '');
       }
-      async function loadAdminOrders() {
+      let adminOrdersSeen = null, adminOrdersSig = '', adminExpected = {};
+      async function loadAdminOrders(silent) {
         if (!storeClient || !adminPass) return;
         const listEl = document.getElementById('adminOrdersList');
         const { data, error } = await storeClient.rpc('admin_list_orders', { p_pass: adminPass });
-        if (error) { listEl.innerHTML = `<div class="info-banner">تعذر تحميل الطلبات: ${escapeHtml(error.message)}</div>`; return; }
-        adminOrders = Array.isArray(data) ? data : [];
-        try { /* expected delivery dates (optional: needs rogel_admin_shipped_HELD.sql) */
-          const ex = await storeClient.rpc('store_admin_expected_list', { p_pass: adminPass });
-          if (!ex.error && Array.isArray(ex.data)) { const m = {}; ex.data.forEach((r) => { m[r.id] = r.expected_delivery; }); adminOrders.forEach((o) => { o.expected_delivery = m[o.id] || ''; }); }
-        } catch (e) { /* ignore */ }
+        if (error) { if (!silent) listEl.innerHTML = `<div class="info-banner">تعذر تحميل الطلبات: ${escapeHtml(error.message)}</div>`; return; }
+        const fresh = Array.isArray(data) ? data : [];
+        const added = adminOrdersSeen ? fresh.filter((o) => !adminOrdersSeen.has(o.id)) : [];
+        adminOrdersSeen = new Set(fresh.map((o) => o.id));
+        const sig = fresh.map((o) => o.id + ':' + o.status).join('|');
+        if (silent === true && sig === adminOrdersSig && !added.length) return;
+        adminOrdersSig = sig;
+        adminOrders = fresh;
+        if (silent !== true) {
+          try { /* expected delivery dates (optional: needs rogel_admin_shipped_HELD.sql) */
+            const ex = await storeClient.rpc('store_admin_expected_list', { p_pass: adminPass });
+            if (!ex.error && Array.isArray(ex.data)) { adminExpected = {}; ex.data.forEach((r) => { adminExpected[r.id] = r.expected_delivery; }); }
+          } catch (e) { /* ignore */ }
+        }
+        adminOrders.forEach((o) => { o.expected_delivery = adminExpected[o.id] || ''; });
         const newCount = adminOrders.filter((o) => o.status === 'new').length;
         document.getElementById('adminOrdersTabBtn').textContent = newCount ? `الطلبات (${newCount} جديد)` : 'الطلبات';
         renderAdminOrders();
+        if (added.length) notifyNewOrders(added);
+      }
+
+      /* ---- in-site new-order alerts for the logged-in admin (checks every 30 s while the site is open) ---- */
+      const NOTIF_KEY = 'rogel_order_alerts';
+      const alertsOn = () => { try { return localStorage.getItem(NOTIF_KEY) !== 'off'; } catch (e) { return true; } };
+      let audioCtx = null, titleTimer = null;
+      function unlockAudio() { try { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); } catch (e) {} }
+      document.addEventListener('click', unlockAudio, { once: true });
+      function ding() {
+        try {
+          unlockAudio(); if (!audioCtx) return;
+          [[880, 0], [1175, 0.18], [1568, 0.36]].forEach(([f, t]) => {
+            const o = audioCtx.createOscillator(), g = audioCtx.createGain(), at = audioCtx.currentTime + t;
+            o.type = 'sine'; o.frequency.value = f; o.connect(g); g.connect(audioCtx.destination);
+            g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.25, at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.3);
+            o.start(at); o.stop(at + 0.32);
+          });
+        } catch (e) {}
+      }
+      function notifyNewOrders(list) {
+        if (!alertsOn()) return;
+        const n = list.length, last = list[0] || {};
+        const msg = n === 1 ? `طلب جديد #${Number(last.order_no)} • ${formatKWD(last.total)}` : `${n} طلبات جديدة`;
+        ding(); showToast('🔔 ' + msg, 'success');
+        try { if ('Notification' in window && Notification.permission === 'granted') new Notification('Rogel Luxury', { body: msg, tag: 'rogel-order' }); } catch (e) {}
+        if (document.hidden) {
+          const base = document.title.replace(/^\(\d+\)\s*/, ''); let on = true;
+          clearInterval(titleTimer);
+          titleTimer = setInterval(() => { document.title = on ? '🔔 ' + msg : base; on = !on; }, 1200);
+          const stop = () => { clearInterval(titleTimer); document.title = base; document.removeEventListener('visibilitychange', stop); };
+          document.addEventListener('visibilitychange', stop);
+        }
+      }
+      function paintNotifBtn() { const b = document.getElementById('notifToggleBtn'); if (b) b.textContent = alertsOn() ? '🔔 التنبيه: شغّال' : '🔕 التنبيه: متوقف'; }
+      setInterval(() => { if (!adminPass) { adminOrdersSeen = null; return; } loadAdminOrders(true); }, 30000);
+      {
+        paintNotifBtn();
+        const b = document.getElementById('notifToggleBtn');
+        if (b) b.addEventListener('click', () => {
+          const on = !alertsOn();
+          try { localStorage.setItem(NOTIF_KEY, on ? 'on' : 'off'); } catch (e) {}
+          paintNotifBtn();
+          if (on) { unlockAudio(); ding(); try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch (e) {} }
+        });
       }
 
       function renderAdminOrders() {
