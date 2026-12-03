@@ -1813,6 +1813,9 @@
 @keyframes crDash{to{background-position:26px 0}}
 @keyframes crBounce{50%{transform:translateY(-2px)}}
 @media (prefers-reduced-motion:reduce){.cr-car,.cr-line{animation:none}.cr-car{transition:none}}
+
+.cr-stop small{display:block;font-size:9.5px;line-height:1.25;opacity:.75;margin-top:2px;color:#0b3023}
+.cr-road{height:96px}
 </style>
 </head>
 <body>
@@ -2384,7 +2387,7 @@
       }
 
       // ===== الطلبات =====
-      const ORDER_STATUS = { new: 'جديد', confirmed: 'تم التأكيد', delivered: 'تم التسليم', cancelled: 'ملغي' };
+      const ORDER_STATUS = { new: 'جديد', confirmed: 'تم التأكيد', shipped: 'في الطريق', delivered: 'تم التسليم', cancelled: 'ملغي' };
       let adminOrders = [];
 
       function getVisitorId() {
@@ -2415,6 +2418,10 @@
         const { data, error } = await storeClient.rpc('admin_list_orders', { p_pass: adminPass });
         if (error) { listEl.innerHTML = `<div class="info-banner">تعذر تحميل الطلبات: ${escapeHtml(error.message)}</div>`; return; }
         adminOrders = Array.isArray(data) ? data : [];
+        try { /* expected delivery dates (optional: needs rogel_admin_shipped_HELD.sql) */
+          const ex = await storeClient.rpc('store_admin_expected_list', { p_pass: adminPass });
+          if (!ex.error && Array.isArray(ex.data)) { const m = {}; ex.data.forEach((r) => { m[r.id] = r.expected_delivery; }); adminOrders.forEach((o) => { o.expected_delivery = m[o.id] || ''; }); }
+        } catch (e) { /* ignore */ }
         const newCount = adminOrders.filter((o) => o.status === 'new').length;
         document.getElementById('adminOrdersTabBtn').textContent = newCount ? `الطلبات (${newCount} جديد)` : 'الطلبات';
         renderAdminOrders();
@@ -2440,13 +2447,17 @@
             </div>
             <div class="order-items">${items}</div>
             <div class="order-meta">المجموع: ${formatKWD(o.subtotal)} • الخصم: ${formatKWD(o.discount)}${o.promo ? ' (' + escapeHtml(o.promo) + ')' : ''} • التوصيل: ${formatKWD(o.shipping)}<br><strong style="font-size:1rem;">الإجمالي: ${formatKWD(o.total)}</strong></div>
-            <div class="order-actions"><select class="select-field" data-order-status="${escapeAttr(o.id)}" style="max-width:180px;">${opts}</select></div>
+            <div class="order-actions"><select class="select-field" data-order-status="${escapeAttr(o.id)}" style="max-width:180px;">${opts}</select>
+              <label style="font-size:.8rem;opacity:.85">موعد التسليم المتوقع <input type="date" class="select-field" data-order-eta="${escapeAttr(o.id)}" value="${escapeAttr(o.expected_delivery || '')}" style="max-width:170px;"></label></div>
           </article>`;
         }).join('');
       }
 
       async function changeOrderStatus(id, status) {
-        const { error } = await storeClient.rpc('admin_set_order_status', { p_pass: adminPass, p_id: id, p_status: status });
+        let { error } = await storeClient.rpc('store_admin_set_status', { p_pass: adminPass, p_id: id, p_status: status });
+        if (error && (error.code === 'PGRST202' || /could not find|does not exist/i.test(error.message || ''))) {
+          ({ error } = await storeClient.rpc('admin_set_order_status', { p_pass: adminPass, p_id: id, p_status: status }));
+        }
         if (error) { showToast('تعذر تغيير الحالة: ' + error.message, 'error'); loadAdminOrders(); return; }
         const o = adminOrders.find((x) => x.id === id);
         if (o) o.status = status;
@@ -3431,6 +3442,12 @@
         document.getElementById('adminOrdersList').addEventListener('change', (e) => {
           const sel = e.target.closest('[data-order-status]');
           if (sel) changeOrderStatus(sel.dataset.orderStatus, sel.value);
+          const eta = e.target.closest('[data-order-eta]');
+          if (eta) {
+            storeClient.rpc('store_admin_set_expected', { p_pass: adminPass, p_id: eta.dataset.orderEta, p_date: eta.value || null }).then(({ error }) => {
+              if (error) showToast('تعذر حفظ موعد التسليم: ' + error.message, 'error'); else showToast('تم حفظ موعد التسليم', 'success');
+            });
+          }
         });
 
         document.getElementById('adminNewProductBtn').addEventListener('click', () => {
@@ -4183,7 +4200,8 @@
     var out = tm.querySelector('.trk-out'), no = tm.querySelector('.trk-no').value.replace(/\D/g, ''), ph = tm.querySelector('.trk-ph').value.trim();
     if (!no || ph.replace(/\D/g, '').length < 7) { out.textContent = T('اكتب رقم الطلب ورقم الهاتف.', 'Enter the order number and phone.'); return; }
     out.textContent = '...';
-    rpc('store_track_order', { p_order_no: +no, p_phone: ph }).then(function (res) {
+    var trkArgs = { p_order_no: +no, p_phone: ph };
+    rpc('store_track_order2', trkArgs).then(function (r2) { return r2 && r2.error ? rpc('store_track_order', trkArgs) : r2; }).then(function (res) {
       if (res.error) { out.textContent = T('الخدمة غير متاحة حالياً. تواصل معنا عبر واتساب.', 'Tracking is unavailable right now. Please contact us on WhatsApp.'); return; }
       var d = Array.isArray(res.data) ? res.data[0] : res.data;
       if (!d || !d.status) { out.textContent = T('لم نجد طلباً بهذه البيانات.', 'No order found with these details.'); return; }
@@ -4202,13 +4220,18 @@
     var i = CR_IDX[st]; if (i == null) return '';
     var ar = L() !== 'en', pos = [8, 36, 64, 92];
     function px(k) { return (ar ? 100 - pos[k] : pos[k]) + '%'; }
+    var when = [null, null, null, null];
+    var hist = d && Array.isArray(d.history) ? d.history : [];
+    hist.forEach(function (r) { var k = CR_IDX[String(r.status || '').toLowerCase()]; if (k == null || !r.at) return; var t = new Date(r.at); if (isNaN(t)) return; if (!when[k] || t < when[k]) when[k] = t; });
+    if (!when[0] && d && d.created_at) { var c0 = new Date(d.created_at); if (!isNaN(c0)) when[0] = c0; }
+    function sd(t) { if (!t) return ''; try { var l = L() === 'en' ? 'en-GB' : 'ar-EG'; return esc(t.toLocaleDateString(l, { day: 'numeric', month: 'short' })) + '<br>' + esc(t.toLocaleTimeString(l, { hour: '2-digit', minute: '2-digit' })); } catch (x) { return ''; } }
     var h = '<div class="cr' + (ar ? ' cr-ar' : '') + '" dir="ltr"><div class="cr-road"><i class="cr-line' + (i === 3 ? ' done' : '') + '"></i>';
     h += '<i class="cr-fill" style="' + (ar ? 'right:' + pos[0] + '%' : 'left:' + pos[0] + '%') + ';width:' + (pos[i] - pos[0]) + '%"></i>';
-    for (var k = 0; k < 4; k++) h += '<span class="cr-stop' + (k <= i ? ' on' : '') + '" style="left:' + px(k) + '"><b></b><em dir="' + (ar ? 'rtl' : 'ltr') + '">' + esc(CR_STEPS[k][ar ? 0 : 1]) + '</em></span>';
+    for (var k = 0; k < 4; k++) h += '<span class="cr-stop' + (k <= i ? ' on' : '') + '" style="left:' + px(k) + '"><b></b><em dir="' + (ar ? 'rtl' : 'ltr') + '">' + esc(CR_STEPS[k][ar ? 0 : 1]) + '</em>' + (when[k] ? '<small>' + sd(when[k]) + '</small>' : '') + '</span>';
     h += '<span class="cr-car' + (i === 3 ? ' arrived' : '') + (ar ? ' ar' : '') + '" style="left:' + px(0) + '" data-to="' + px(i) + '"><svg viewBox="0 0 64 32" width="46" height="23" aria-hidden="true"><path d="M4 22v-6l6-1 7-8h22l9 8 10 1v6z" fill="#c9a24b"/><path d="M19 9h10v6H14zM32 9h6l7 6H32z" fill="#fff" opacity=".85"/><g class="cr-w"><circle cx="18" cy="23" r="5" fill="#1a1a1a"/><circle cx="48" cy="23" r="5" fill="#1a1a1a"/><circle cx="18" cy="23" r="1.8" fill="#c9a24b"/><circle cx="48" cy="23" r="1.8" fill="#c9a24b"/></g></svg></span>';
     h += '</div>';
-    var od = crDate(d && d.created_at), dd = crDate(d && (d.delivery_date || d.eta));
-    if (od || dd) h += '<div class="cr-dates">' + (od ? '<span>' + T('تاريخ الطلب: ', 'Ordered: ') + esc(od) + '</span>' : '') + (dd ? '<span>' + T('موعد التسليم: ', 'Delivery date: ') + esc(dd) + '</span>' : '') + '</div>';
+    var od = '', dd = crDate(d && (d.expected_delivery || d.delivery_date || d.eta));
+    if (od || dd) h += '<div class="cr-dates">' + (od ? '<span>' + T('تاريخ الطلب: ', 'Ordered: ') + esc(od) + '</span>' : '') + (dd ? '<span>' + T('موعد التسليم المتوقع: ', 'Expected delivery: ') + esc(dd) + '</span>' : '') + '</div>';
     return h + '</div>';
   }
   var cartBtn = document.getElementById('openCartBtn');
