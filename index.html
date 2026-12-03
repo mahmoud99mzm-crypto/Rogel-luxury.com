@@ -25,10 +25,13 @@
        رقم الواتساب: غيّر الرقم اللي تحت هنا فقط (مكان واحد).
        بصيغة دولية، أرقام فقط، بدون + ولا مسافات. مثال الكويت: '96512345678'
        ============================================================ */
-    window.WHATSAPP_NUMBER = '+965 510 66642';
+    window.WHATSAPP_NUMBER = '965XXXXXXXX';
   /* روابط التواصل الاجتماعي: ضع الرابط الكامل بين العلامتين (مثال: https://instagram.com/yourname). اتركه فاضي لإخفاء الأيقونة */
   window.SOCIAL_INSTAGRAM = '';
   window.SOCIAL_FACEBOOK = '';
+  /* بيانات الحساب لخيار "فيزا / تحويل": اكتب هنا اسم البنك ورقم الحساب أو الـ IBAN واسم صاحب الحساب بين العلامتين (يمكن أكثر من سطر بـ \n).
+     اتركه فاضي = خيار التحويل مخفي ولا يظهر للعميل. لا تكتب رقم كارت. */
+  window.PAYMENT_TRANSFER_INFO = '';
   </script>
   <style>
     :root {
@@ -1823,6 +1826,16 @@
 .ci-row b{min-width:80px}.ci-row img{width:64px;height:44px;object-fit:cover;border-radius:8px;border:1px solid rgba(255,255,255,.2)}
 .ci-row .ci-none{width:64px;height:44px;border-radius:8px;border:1px dashed rgba(255,255,255,.3);display:inline-block}
 .ci-msg{font-size:.8rem;opacity:.8}
+
+.pay-box{margin-top:14px;display:grid;gap:8px;padding:12px;border-radius:12px;border:1px solid rgba(0,0,0,.12);background:rgba(0,0,0,.03)}
+.pay-box.pay-missing{border-color:#c0392b;box-shadow:0 0 0 2px rgba(192,57,43,.25)}
+.pay-opt{display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600}
+.pay-info{white-space:pre-wrap;font-size:.9rem;padding:10px;border-radius:10px;background:#fff;border:1px dashed #c9a24b;direction:rtl;word-break:break-word}
+.pay-chip{display:inline-block;padding:2px 10px;border-radius:999px;background:rgba(201,162,75,.2);font-size:.8rem}
+.pay-chip.tr{background:rgba(60,120,200,.22)}
+.pt-back{position:fixed;inset:0;z-index:10000;background:rgba(5,25,18,.65);display:flex;align-items:center;justify-content:center;padding:16px}
+.pt-box{background:#fffdf7;color:#0b3023;border-radius:16px;padding:22px;width:min(400px,100%);display:grid;gap:10px}
+.pt-box h4{margin:0}
 </style>
 </head>
 <body>
@@ -2273,6 +2286,12 @@
           </div>
         </div>
 
+        <div id="payBox" class="pay-box">
+          <b>طريقة الدفع</b>
+          <label class="pay-opt"><input type="radio" name="payMethod" value="cod"><span>الدفع عند الاستلام</span></label>
+          <label class="pay-opt" id="payTransferOpt" style="display:none"><input type="radio" name="payMethod" value="transfer"><span>فيزا / تحويل بنكي</span></label>
+          <div id="payTransferInfo" class="pay-info" style="display:none"></div>
+        </div>
         <button type="button" id="checkoutBtn" class="btn btn-gold" style="width:100%; margin-top:16px;">
           <span>تأكيد الطلب</span>
         </button>
@@ -2494,6 +2513,10 @@
         });
       }
 
+      function payInfo(o) {
+        const m = /^\s*\[الدفع:\s*([^\]]*)\]\s*/.exec(String(o.note || ''));
+        return { transfer: !!(m && /تحويل|فيزا/.test(m[1])), known: !!m, note: String(o.note || '').replace(/^\s*\[الدفع:[^\]]*\]\s*/, '') };
+      }
       function renderAdminOrders() {
         const listEl = document.getElementById('adminOrdersList');
         if (!adminOrders.length) { listEl.innerHTML = '<div class="info-banner">لا توجد طلبات حتى الآن.</div>'; return; }
@@ -2512,6 +2535,7 @@
               • <a href="https://wa.me/${escapeAttr(wa)}" target="_blank" rel="noopener" style="color:var(--gold-light);">واتساب</a><br>
               العنوان: ${escapeHtml(o.governorate || '')} — ${escapeHtml(o.area || '')}
             </div>
+            <div class="order-meta"><span class="pay-chip ${payInfo(o).transfer ? 'tr' : ''}">الدفع: ${payInfo(o).transfer ? 'تحويل / فيزا' : 'عند الاستلام'}</span>${payInfo(o).note ? '<br>ملاحظة: ' + escapeHtml(payInfo(o).note) : ''}</div>
             <div class="order-items">${items}</div>
             <div class="order-meta">المجموع: ${formatKWD(o.subtotal)} • الخصم: ${formatKWD(o.discount)}${o.promo ? ' (' + escapeHtml(o.promo) + ')' : ''} • التوصيل: ${formatKWD(o.shipping)}<br><strong style="font-size:1rem;">الإجمالي: ${formatKWD(o.total)}</strong></div>
             <div class="order-actions"><select class="select-field" data-order-status="${escapeAttr(o.id)}" style="max-width:180px;">${opts}</select>
@@ -3515,6 +3539,12 @@
             return;
           }
           if (!state.cart.length) { showToast('عربة التسوق فارغة', 'error'); return; }
+          if (!document.querySelector('input[name="payMethod"]:checked')) {
+            const pbx = document.getElementById('payBox');
+            if (pbx) { pbx.classList.add('pay-missing'); pbx.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+            showToast('اختر طريقة الدفع أولا', 'error');
+            return;
+          }
           if (!storeClient) { showToast('تعذر الاتصال بالسيرفر، حاول مرة أخرى', 'error'); return; }
 
           btn.disabled = true;
@@ -3525,6 +3555,7 @@
               phone,
               governorate: gov,
               area,
+              note: (document.querySelector('input[name="payMethod"]:checked') || {}).value === 'transfer' ? '[الدفع: تحويل/فيزا]' : '[الدفع: عند الاستلام]',
               promo: state.appliedPromo || '',
               items: state.cart.map((c) => (c.variant ? { id: c.id, qty: c.qty, variant: c.variant } : { id: c.id, qty: c.qty }))
             }
@@ -3537,11 +3568,15 @@
             return;
           }
 
+          const paidByTransfer = ((document.querySelector('input[name="payMethod"]:checked') || {}).value === 'transfer');
+          document.querySelectorAll('input[name="payMethod"]').forEach((r) => { r.checked = false; });
+          { const tb = document.getElementById('payTransferInfo'); if (tb) tb.style.display = 'none'; }
           state.cart = [];
           state.appliedPromo = null;
 
           updateCartBadge();
           closeModal('cartModal');
+          if (paidByTransfer && window.__rogelShowTransfer) window.__rogelShowTransfer(data.order_no, data.total, formatKWD);
           showToast(`تم استلام طلبك رقم ${data.order_no} بنجاح (الإجمالي ${formatKWD(data.total)}) وسيتم التوصيل إلى ${gov} — ${area}`, 'success');
         });
 
@@ -4063,7 +4098,7 @@
     'العاصمة': 'Capital', 'حولي': 'Hawalli', 'الفروانية': 'Farwaniya', 'الأحمدي': 'Ahmadi', 'الجهراء': 'Jahra', 'مبارك الكبير': 'Mubarak Al-Kabeer',
     'كود الخصم (اختياري)': 'Discount code (optional)', 'مثال: WELCOME10 أو KUWAIT15': 'e.g. WELCOME10', 'تطبيق': 'Apply',
     'رقم الهاتف (الكويت)': 'Phone number (Kuwait)', 'مثال: 9XXXXXXX': 'e.g. 9XXXXXXX',
-    'المجموع الفرعي': 'Subtotal', 'الخصم': 'Discount', 'رسوم التوصيل': 'Delivery fee', 'الإجمالي النهائي': 'Final total', 'تأكيد الطلب': 'Place order',
+    'المجموع الفرعي': 'Subtotal', 'الخصم': 'Discount', 'رسوم التوصيل': 'Delivery fee', 'الإجمالي النهائي': 'Final total', 'تأكيد الطلب': 'Place order', 'طريقة الدفع': 'Payment method', 'اختر طريقة الدفع أولا': 'Please choose a payment method first', 'الدفع عند الاستلام': 'Cash on delivery', 'فيزا / تحويل بنكي': 'Card / bank transfer', 'حوّل المبلغ على الحساب التالي ثم أرسل إثبات التحويل. يتم تأكيد الطلب بعد التحقق من التحويل.': 'Transfer the amount to the account below, then send the transfer proof. The order is confirmed after the transfer is verified.',
     'عربة التسوق فارغة حالياً. أضف بعض الإكسسوارات المميزة للبدء.': 'Your cart is empty. Add some pieces to get started.', 'عربة التسوق فارغة': 'Your cart is empty',
     'اسأل عن طلبك على واتساب': 'Ask about your order on WhatsApp',
     'السالمية – مجمع الفنار الدور الأرضي': 'Salmiya – Al Fanar Mall, ground floor', 'العنوان:': 'Address:', 'السالميه': 'Salmiya',
@@ -4486,6 +4521,37 @@
   Object.defineProperty(ta, 'value', { configurable: true, get: function () { return d0.get.call(this); }, set: function (v) { d0.set.call(this, v); readText(); } });
   if (form) form.addEventListener('reset', function () { setTimeout(readText, 0); });
   readText();
+})();
+</script>
+<script>
+/* ===== Payment choice: cash on delivery / card-or-bank transfer (shows the shop's account; the site never takes card numbers) ===== */
+(function () {
+  function L() { return document.documentElement.lang === 'en' ? 'en' : 'ar'; }
+  function T(a, e) { return L() === 'en' ? e : a; }
+  var info = String(window.PAYMENT_TRANSFER_INFO || '').trim();
+  var opt = document.getElementById('payTransferOpt'), box = document.getElementById('payTransferInfo'), pb = document.getElementById('payBox');
+  if (!pb) return;
+  pb.addEventListener('change', function () { pb.classList.remove('pay-missing'); });
+  if (info) opt.style.display = ''; /* the transfer option appears only once the account is set */
+  function paint() {
+    var tr = document.querySelector('input[name="payMethod"]:checked');
+    var on = tr && tr.value === 'transfer';
+    box.style.display = on ? '' : 'none';
+    if (on) { box.textContent = ''; var p = document.createElement('div'); p.textContent = T('حوّل المبلغ على الحساب التالي ثم أرسل إثبات التحويل. يتم تأكيد الطلب بعد التحقق من التحويل.', 'Transfer the amount to the account below, then send the transfer proof. The order is confirmed after the transfer is verified.'); p.style.marginBottom = '6px'; p.style.fontWeight = '600'; box.appendChild(p); var d = document.createElement('div'); d.textContent = info; box.appendChild(d); }
+  }
+  pb.addEventListener('change', paint);
+  window.__rogelShowTransfer = function (no, total, fmt) {
+    var b = document.createElement('div'); b.className = 'pt-back';
+    var bx = document.createElement('div'); bx.className = 'pt-box'; bx.setAttribute('dir', L() === 'en' ? 'ltr' : 'rtl');
+    var h = document.createElement('h4'); h.textContent = T('طلبك رقم ', 'Order ') + no; bx.appendChild(h);
+    var p = document.createElement('div'); p.textContent = T('الإجمالي: ', 'Total: ') + (fmt ? fmt(total) : total); bx.appendChild(p);
+    var m = document.createElement('div'); m.textContent = T('حوّل المبلغ على الحساب التالي ثم أرسل إثبات التحويل. يتم تأكيد الطلب بعد التحقق من التحويل.', 'Transfer the amount to the account below, then send the transfer proof. The order is confirmed after the transfer is verified.'); bx.appendChild(m);
+    var a = document.createElement('div'); a.className = 'pay-info'; a.textContent = info; bx.appendChild(a);
+    var c = document.createElement('button'); c.type = 'button'; c.className = 'btn btn-outline btn-sm'; c.textContent = T('نسخ بيانات الحساب', 'Copy account details');
+    c.onclick = function () { try { navigator.clipboard.writeText(info); c.textContent = '✓'; } catch (e) {} };
+    var x = document.createElement('button'); x.type = 'button'; x.className = 'btn btn-gold'; x.textContent = T('تم', 'Done'); x.onclick = function () { b.remove(); };
+    bx.appendChild(c); bx.appendChild(x); b.appendChild(bx); document.body.appendChild(b);
+  };
 })();
 </script>
 </body>
